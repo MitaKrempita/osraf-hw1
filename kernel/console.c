@@ -14,6 +14,12 @@
 
 #include <stdarg.h>
 
+#define OPCIJA_0    0x0700
+#define OPCIJA_1    0xF500
+#define OPCIJA_2    0x3400
+#define OPCIJA_3    0xEF00
+
+
 static void consputc(int);
 
 static int panicked = 0;
@@ -22,6 +28,7 @@ static struct {
 	struct spinlock lock;
 	int locking;
 } cons;
+int selected = 0;
 
 // Print to the console. only understands %d, %x, %p, %s.
 void
@@ -47,7 +54,7 @@ cprintf(char *fmt, ...)
 		release(&cons.lock);
 }
 
-void
+void 
 panic(char *s)
 {
 	int i;
@@ -87,7 +94,14 @@ cgaputc(int c)
 	else if(c == BACKSPACE){
 		if(pos > 0) --pos;
 	} else
-		crt[pos++] = (c&0xff) | 0x0700;  // black on white
+	{
+		if(selected == 0)crt[pos] = (c&0xff) | OPCIJA_0;
+		else if(selected == 1)crt[pos] = (c&0xff) | OPCIJA_1;
+		else if(selected == 2)crt[pos] = (c&0xff) | OPCIJA_2;
+		else if(selected == 3)crt[pos] = (c&0xff) | OPCIJA_3;
+		pos++;
+	}
+		//crt[pos++] = (c&0xff) | 0x0700;  // black on white
 
 	if(pos < 0 || pos > 25*80)
 		panic("pos under/overflow");
@@ -95,14 +109,107 @@ cgaputc(int c)
 	if((pos/80) >= 24){  // Scroll up.
 		memmove(crt, crt+80, sizeof(crt[0])*23*80);
 		pos -= 80;
-		memset(crt+pos, 0, sizeof(crt[0])*(24*80 - pos));
+		for (int i = pos; i < 24 * 80; i++) {
+			if (selected == 0) {
+				crt[i] = ' ' | OPCIJA_0;  
+			} else if (selected == 1) {
+				crt[i] = ' ' | OPCIJA_1;  
+			} else if (selected == 2) {
+				crt[i] = ' ' | OPCIJA_2; 
+			} else if (selected == 3) {
+				crt[i] = ' ' | OPCIJA_3; 
+			}
+		}
 	}
 
 	outb(CRTPORT, 14);
 	outb(CRTPORT+1, pos>>8);
 	outb(CRTPORT, 15);
 	outb(CRTPORT+1, pos);
-	crt[pos] = ' ' | 0x0700;
+
+	if(selected == 0)crt[pos] = ' ' | OPCIJA_0;
+	else if(selected == 1)crt[pos] = ' ' | OPCIJA_1;
+	else if(selected == 2)crt[pos] = ' ' | OPCIJA_2;
+	else if(selected == 3)crt[pos] = ' ' | OPCIJA_3;
+}
+char str[10][12] = {{'\0'}}; 
+int razlika=0;
+void tabelicarenje(int selektovan)
+{
+	
+	selected = selektovan;
+	char* opcije[4]= {" lgr blk"," mgt WHT"," red CYN"," WHT YLW"};
+	int pos;
+	outb(CRTPORT, 14);
+	pos = inb(CRTPORT+1) << 8;
+	outb(CRTPORT, 15);
+	pos |= inb(CRTPORT+1);
+	 razlika = 0;
+	if(pos%80>=68)
+		razlika = 12;
+	if(str[2][5]=='\0')
+	{
+	for(int i=0;i<=9;i++) //pamcenje teksta
+	{	for(int j=0;j<=11;j++)
+		{
+			str[i][j] = crt[pos-(9-i)*80+j-razlika] & 0xFF;
+		}
+	}
+	}
+	for(int i=0;i<25;i++) //bojenje
+	{
+		for(int j=0;j<80;j++)
+		{
+			if(selektovan == 0) crt[i*80+j] = (crt[i*80+j] & 0x00FF) | OPCIJA_0;
+			if(selektovan == 1) crt[i*80+j] = (crt[i*80+j] & 0x00FF) | OPCIJA_1;
+			if(selektovan == 2) crt[i*80+j] = (crt[i*80+j] & 0x00FF) | OPCIJA_2;
+			if(selektovan == 3) crt[i*80+j] = (crt[i*80+j] & 0x00FF) | OPCIJA_3;
+		}
+	}
+	for(int i=1;i<=9;i++) //tabelica
+	{
+		for(int j=1;j<=11;j++)
+		{
+			if(i%2!=0)
+			crt[pos-i*80+j-razlika] = ('-' & 0xFF) | 0x7000;
+			else
+			{
+				if(j==1 || j==11)
+					crt[pos-i*80+j-razlika] = ('|' & 0xFF) | 0x7000;
+				else 
+				{
+					if(selektovan==(i-1)/2) crt[pos-i*80+j-razlika] = (opcije[(i-1)/2][j-2] & 0xFF) | 0x2000;
+					else crt[pos-i*80+j-razlika] = (opcije[(i-1)/2][j-2] & 0xFF) | 0x7000;
+				}
+			}
+		}
+	}
+}
+void popuni() //vracanje teksta nazad
+{
+    int pos;
+    outb(CRTPORT, 14);
+    pos = inb(CRTPORT+1) << 8;
+    outb(CRTPORT, 15);
+    pos |= inb(CRTPORT+1);
+    
+    for (int i = 0; i <= 9; i++) {
+        for (int j = 0; j <= 11; j++) {
+            if (str[i][j] != '\0') {                
+				if (selected == 0) {
+                    crt[pos-(9-i)*80+j-razlika]=(str[i][j] & 0xFF) | OPCIJA_0;
+                } else if (selected == 1) {
+                    crt[pos-(9-i)*80+j-razlika]=(str[i][j] & 0xFF) | OPCIJA_1;
+                } else if (selected == 2) {
+                    crt[pos-(9-i)*80+j-razlika]=(str[i][j] & 0xFF) | OPCIJA_2;
+                } else if (selected == 3) {
+                    crt[pos-(9-i)*80+j-razlika]=(str[i][j] & 0xFF) | OPCIJA_3;
+                }
+				
+            }
+			str[i][j]='\0';
+        }
+    }
 }
 
 void
